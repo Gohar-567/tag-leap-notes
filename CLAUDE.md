@@ -109,3 +109,4 @@ Company: /company/tagsolutionsltd
 
 **Outstanding:** Faizan's own WhatsApp number (currently points at Gohar's),
 headshots for both hosts, native Arabic review of all strings.
+
