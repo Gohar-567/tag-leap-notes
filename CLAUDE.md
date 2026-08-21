@@ -18,8 +18,14 @@ version over building the complete one.
 ## Stack
 
 - Next.js (App Router) on Vercel
-- Supabase (Postgres) — server-side access only, service role key
-- No CMS, no auth library. Admin is one password-protected route.
+- Google Sheets — server-side access only, via a Google service account
+  (see `db/SHEET_SETUP.md`). Was Supabase/Postgres through Pass 2; switched
+  because two people editing rows directly in a spreadsheet removes the need
+  to build Pass 4's admin form at all. Trade-off: no atomic view-count
+  increment, no unique-token enforcement — acceptable for two people over
+  four days, not a general-purpose choice.
+- No CMS, no auth library. Admin is either a shared spreadsheet, or — if
+  Pass 4 ends up built anyway — one password-protected route.
 
 ---
 
@@ -49,7 +55,8 @@ Specifically preserve:
 - `Referrer-Policy: no-referrer` on the notes route, or the full private URL
   leaks to Calendly and LinkedIn in the `Referer` header.
 - `noindex, nofollow` + `Disallow: /leap/` in robots.txt.
-- `SUPABASE_SERVICE_ROLE_KEY` never reaches a client component or a commit.
+- `GOOGLE_PRIVATE_KEY` (the service-account credential) never reaches a
+  client component or a commit.
 
 **Data rules.**
 - No invented meetings on the calendar. Every block is a real booking.
@@ -70,7 +77,10 @@ tag-leap-notes/
 ├── reference/
 │   ├── tag-leap.html                 ← design source of truth
 │   └── messages.md                   ← outreach copy, EN + AR
-├── db/schema.sql
+├── db/
+│   ├── schema.sql                    ← superseded, kept for reference
+│   ├── SHEET_SETUP.md                ← current datastore setup
+│   └── seed.mjs
 ├── app/
 │   ├── leap/[host]/[token]/[[...name]]/page.tsx
 │   ├── leap/og/[token]/route.tsx
@@ -83,8 +93,9 @@ tag-leap-notes/
 ## Environment
 
 ```
-SUPABASE_URL=
-SUPABASE_SERVICE_ROLE_KEY=
+GOOGLE_SHEET_ID=
+GOOGLE_SERVICE_ACCOUNT_EMAIL=
+GOOGLE_PRIVATE_KEY=
 ADMIN_PASSWORD=
 NEXT_PUBLIC_SITE_URL=https://www.tagsolutionsltd.com
 ```

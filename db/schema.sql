@@ -1,5 +1,10 @@
 -- TAG Solutions · LEAP follow-up links
--- Supabase / Postgres. Run in the SQL editor.
+-- Supabase / Postgres.
+--
+-- SUPERSEDED — the datastore moved to Google Sheets. See db/SHEET_SETUP.md
+-- for the current setup. Kept here as the reference for the field list and
+-- constraints the Sheets version still honours in spirit (not enforced by
+-- the database anymore, since there is no database).
 
 create extension if not exists pgcrypto;
 

@@ -6,20 +6,17 @@
 //
 // Reference it from the page's <head>:
 //   <meta property="og:image" content="https://www.tagsolutionsltd.com/leap/og/{token}" />
+//
+// Runs on the Node.js runtime, not edge — `googleapis` (used by lib/db.ts)
+// needs Node APIs that the edge runtime doesn't provide. `next/og`'s
+// ImageResponse works fine under either.
 
 import { ImageResponse } from 'next/og';
-import { createClient } from '@supabase/supabase-js';
-
-export const runtime = 'edge';
+import { getOgData } from '@/lib/db';
 
 const ORANGE = '#E46625';
 const CHARCOAL = '#4F4A45';
 const PAPER = '#F5F3F1';
-
-const db = createClient(
-  process.env.SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
 
 // next/og bundles no Arabic glyphs — an Arabic name renders as boxes without this.
 async function loadFont(url: string) {
@@ -33,15 +30,11 @@ export async function GET(
 ) {
   const { token } = await params;
 
-  const { data } = await db
-    .from('meetings')
-    .select('name_en, name_ar, org_en, host_slug, status')
-    .eq('token', token)
-    .single();
+  const data = await getOgData(token);
 
   // Never leak whether a token exists — unknown tokens get the generic card.
-  const name = data?.status === 'approved' ? (data.name_en ?? '') : '';
-  const isArabic = /[\u0600-\u06FF]/.test(name);
+  const name = data?.status === 'approved' ? (data.name ?? '') : '';
+  const isArabic = /[؀-ۿ]/.test(name);
 
   const [latin, arabic] = await Promise.all([
     loadFont('https://www.tagsolutionsltd.com/fonts/Manrope-SemiBold.ttf'),

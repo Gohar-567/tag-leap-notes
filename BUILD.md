@@ -17,8 +17,9 @@ echo ".env.local" >> .gitignore
 claude
 ```
 
-Create the Supabase project and paste `SUPABASE_URL` and
-`SUPABASE_SERVICE_ROLE_KEY` into `.env.local` first — pass 1 needs them.
+Set up the Google Sheet and service account per `db/SHEET_SETUP.md`, and paste
+`GOOGLE_SHEET_ID`, `GOOGLE_SERVICE_ACCOUNT_EMAIL`, and `GOOGLE_PRIVATE_KEY`
+into `.env.local` first — pass 1 needs them.
 
 Download `Manrope-SemiBold.ttf` and `IBMPlexSansArabic-SemiBold.ttf` from
 Google Fonts into `public/fonts/`. The OG route needs them self-hosted; without
@@ -29,13 +30,13 @@ the Arabic file, Arabic names render as empty boxes.
 ## Pass 1 — data layer
 
 > Scaffold a Next.js App Router project with TypeScript in this directory.
-> Add `lib/db.ts` with a Supabase client using the service role key, server-side
-> only. Run `db/schema.sql` against the project. Then write a seed script that
-> inserts the 30 calendar rows and 3 sample people from the `EVENTS` and
-> `PEOPLE` objects in `reference/tag-leap.html` — same times, same days, same
-> content, both languages. Don't build any UI yet.
+> Add `lib/db.ts` reading a Google Sheet via a service account, server-side
+> only (see `db/SHEET_SETUP.md`). Then write a seed script that inserts the
+> 31 calendar rows and 3 sample people from the `EVENTS` and `PEOPLE` objects
+> in `reference/tag-leap.html` — same times, same days, same content, both
+> languages. Don't build any UI yet.
 
-**Verify:** query the table in the Supabase dashboard. 30 rows, 3 with tokens.
+**Verify:** open the sheet. 31 rows, 3 with tokens.
 
 ---
 
