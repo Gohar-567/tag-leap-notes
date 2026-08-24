@@ -4,19 +4,12 @@ import { useEffect } from "react";
 
 // Ports the reference page's wire() + keyboard handling. The grid, scrim, modal
 // and reopen button are server-rendered; this attaches the same open/close
-// behaviour to them and keeps <html dir/lang> in sync with the active language.
-export default function ModalWiring({
-  lang,
-  dir,
-}: {
-  lang: string;
-  dir: string;
-}) {
-  useEffect(() => {
-    document.documentElement.dir = dir;
-    document.documentElement.lang = lang;
-  }, [lang, dir]);
-
+// behaviour to them.
+//
+// Used to also sync <html dir/lang> for the EN/AR toggle — dropped along with
+// the toggle itself (see page.tsx). layout.tsx's static lang="en" dir="ltr"
+// is correct as-is without this.
+export default function ModalWiring() {
   useEffect(() => {
     const scrim = document.getElementById("scrim") as HTMLElement | null;
     const reopen = document.getElementById("reopen") as HTMLElement | null;
@@ -63,7 +56,7 @@ export default function ModalWiring({
       chip?.removeEventListener("keydown", onChipKey);
       document.removeEventListener("keydown", onEsc);
     };
-  }, [lang]);
+  }, []);
 
   return null;
 }

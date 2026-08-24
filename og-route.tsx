@@ -10,6 +10,9 @@
 // Runs on the Node.js runtime, not edge — `googleapis` (used by lib/db.ts)
 // needs Node APIs that the edge runtime doesn't provide. `next/og`'s
 // ImageResponse works fine under either.
+//
+// English only, no approval gate — matches the real data pipeline (see
+// lib/db.ts / CLAUDE.md): any row with a token is live the moment it exists.
 
 import { ImageResponse } from 'next/og';
 import { getOgData } from '@/lib/db';
@@ -18,7 +21,6 @@ const ORANGE = '#E46625';
 const CHARCOAL = '#4F4A45';
 const PAPER = '#F5F3F1';
 
-// next/og bundles no Arabic glyphs — an Arabic name renders as boxes without this.
 async function loadFont(url: string) {
   const res = await fetch(url);
   return res.arrayBuffer();
@@ -31,15 +33,9 @@ export async function GET(
   const { token } = await params;
 
   const data = await getOgData(token);
+  const name = data?.name ?? '';
 
-  // Never leak whether a token exists — unknown tokens get the generic card.
-  const name = data?.status === 'approved' ? (data.name ?? '') : '';
-  const isArabic = /[؀-ۿ]/.test(name);
-
-  const [latin, arabic] = await Promise.all([
-    loadFont('https://www.tagsolutionsltd.com/fonts/Manrope-SemiBold.ttf'),
-    loadFont('https://www.tagsolutionsltd.com/fonts/IBMPlexSansArabic-SemiBold.ttf'),
-  ]);
+  const latin = await loadFont('https://www.tagsolutionsltd.com/fonts/Manrope-SemiBold.ttf');
 
   return new ImageResponse(
     (
@@ -52,7 +48,7 @@ export async function GET(
           justifyContent: 'space-between',
           background: PAPER,
           padding: '72px 80px',
-          fontFamily: isArabic ? 'Arabic' : 'Latin',
+          fontFamily: 'Latin',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
@@ -61,28 +57,21 @@ export async function GET(
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ fontSize: 26, color: '#7A736D' }}>
-            {isArabic ? 'ملاحظاتك من ليب' : 'Your notes from LEAP'}
-          </div>
+          <div style={{ fontSize: 26, color: '#7A736D' }}>Your notes from LEAP</div>
           {/* Long names must not overflow — cap the size and let it wrap once. */}
           <div style={{ fontSize: name.length > 22 ? 62 : 80, color: CHARCOAL, lineHeight: 1.1 }}>
-            {name || (isArabic ? 'ملاحظات الاجتماع' : 'Meeting notes')}
+            {name || 'Meeting notes'}
           </div>
           <div style={{ display: 'flex', width: 120, height: 8, background: ORANGE, marginTop: 10 }} />
         </div>
 
-        <div style={{ fontSize: 24, color: '#7A736D' }}>
-          {isArabic ? 'الرياض · ٣١ أغسطس – ٣ سبتمبر' : 'Riyadh · 31 Aug – 3 Sep'}
-        </div>
+        <div style={{ fontSize: 24, color: '#7A736D' }}>Riyadh · 31 Aug – 3 Sep</div>
       </div>
     ),
     {
       width: 1200,
       height: 630,
-      fonts: [
-        { name: 'Latin', data: latin, style: 'normal', weight: 600 },
-        { name: 'Arabic', data: arabic, style: 'normal', weight: 600 },
-      ],
+      fonts: [{ name: 'Latin', data: latin, style: 'normal', weight: 600 }],
       headers: {
         // Cache hard — WhatsApp scrapes this once and keeps it.
         'Cache-Control': 'public, max-age=86400, immutable',

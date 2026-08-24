@@ -1,25 +1,29 @@
 import { notFound } from "next/navigation";
 import { getPageData, type Event, type Person } from "@/lib/db";
-import LangToggle from "./LangToggle";
 import ModalWiring from "./ModalWiring";
 
 export const dynamic = "force-dynamic";
 
 /* ================= CONFIG ================= */
-const COMPANY: Record<Lang, string> = { en: "TAG Solutions", ar: "تاج سوليوشنز" };
+const COMPANY = "TAG Solutions";
 
 /* Gohar and Faizan. Faizan's own Calendly / WhatsApp / LinkedIn still needed. */
-const HOSTS: Record<string, Host> = {
+type HostInfo = {
+  name: string;
+  role: string;
+  calendly: string;
+  whatsapp: [string, string];
+  linkedin: [string, string];
+};
+const HOSTS: Record<string, HostInfo> = {
   gohar: {
-    en: { name: "Gohar Naveed", role: "Founder" },
-    ar: { name: "جوهر نويد", role: "المؤسس" },
+    name: "Gohar Naveed", role: "Founder",
     calendly: "https://calendly.com/contact-tagsolutionsltd/30min",
     whatsapp: ["+971 50 862 0567", "https://wa.me/971508620567"],
     linkedin: ["/in/gohar-naveed", "https://www.linkedin.com/in/gohar-naveed/"],
   },
   faizan: {
-    en: { name: "Faizan Ahmed Abbas", role: "VP of Business Growth" },
-    ar: { name: "فيضان أحمد عباس", role: "نائب الرئيس لنمو الأعمال" },
+    name: "Faizan Ahmed Abbas", role: "VP of Business Growth",
     calendly: "https://calendly.com/contact-tagsolutionsltd/30min", // TODO: Faizan's own
     whatsapp: ["+971 50 862 0567", "https://wa.me/971508620567"], // TODO: Faizan's own
     linkedin: ["/in/faizanahmedabbas", "https://www.linkedin.com/in/faizanahmedabbas/"],
@@ -29,30 +33,25 @@ const HOSTS: Record<string, Host> = {
 const EMAIL = ["contact@tagsolutionsltd.com", "mailto:contact@tagsolutionsltd.com"];
 const COMPANY_LI = ["/company/tagsolutionsltd", "https://www.linkedin.com/company/tagsolutionsltd"];
 
-/* ================= STRINGS ================= */
-const T: Record<Lang, Strings> = {
-  en: {
-    dir: "ltr", other: "عربي", calTitle: "Our week at LEAP", booked: (n) => n + " meetings booked",
-    meeting: "Meeting", pickup: "Pick up where we left off", book: "Book a call",
-    discussed: "What we discussed", reach: "Or reach me here", notes: "Your notes",
-    close: "Close", metWith: "You met", where: "LEAP · Riyadh<br>31 Aug – 3 Sep",
-    days: ["Mon", "Tue", "Wed", "Thu"],
-    labels: { wa: "WhatsApp", em: "Email", li: "LinkedIn", co: "Company" },
-  },
-  ar: {
-    dir: "rtl", other: "EN", calTitle: "أسبوعنا في ليب", booked: (n) => n + " اجتماعاً محجوزاً",
-    meeting: "اجتماع", pickup: "لنُكمل ما بدأناه", book: "احجز مكالمة",
-    discussed: "ما ناقشناه", reach: "أو تواصل معي هنا", notes: "ملاحظاتك",
-    close: "إغلاق", metWith: "التقيتَ بـ", where: "ليب · الرياض<br>٣١ أغسطس – ٣ سبتمبر",
-    days: ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس"],
-    labels: { wa: "واتساب", em: "البريد الإلكتروني", li: "لينكدإن", co: "حساب الشركة" },
-  },
+/* ================= STRINGS =================
+   English only. The reference design has an EN/AR toggle (T per-language,
+   dir switching, Arabic font swap) — dropped for now because the real data
+   pipeline (n8n → this Sheet) has no Arabic fields to switch to. See
+   CLAUDE.md. LangToggle.tsx is left in the repo, unused, to make restoring
+   this easy once Arabic data exists again. */
+const T = {
+  calTitle: "Our week at LEAP",
+  booked: (n: number) => n + " meetings booked",
+  meeting: "Meeting", pickup: "Pick up where we left off", book: "Book a call",
+  discussed: "What we discussed", reach: "Or reach me here", notes: "Your notes",
+  close: "Close", metWith: "You met", where: "LEAP · Riyadh<br>31 Aug – 3 Sep",
+  notBooked: "We'll add the time here once it's booked.",
+  days: ["Mon", "Tue", "Wed", "Thu"],
+  labels: { wa: "WhatsApp", em: "Email", li: "LinkedIn", co: "Company" },
 };
 
 /* ================= THE WEEK ================= */
-const DAYS: [string, string, string][] = [
-  ["31", "Aug", "أغسطس"], ["01", "Sep", "سبتمبر"], ["02", "Sep", "سبتمبر"], ["03", "Sep", "سبتمبر"],
-];
+const DAYS: [string, string][] = [["31", "Aug"], ["01", "Sep"], ["02", "Sep"], ["03", "Sep"]];
 const START = 8, END = 18;
 
 const LOGO =
@@ -94,18 +93,22 @@ function layoutDay(evs: Event[]): LaidOut[] {
 }
 
 /* ================= RENDER (server-side) ================= */
-function buildGrid(events: Event[], person: Person, t: Strings, lang: Lang) {
+function buildGrid(events: Event[], person: Person) {
+  // No confirmed slot yet → default to Monday so the mobile single-day view
+  // has something sensible to show instead of nothing.
+  const activeDay = person.slot?.day ?? 0;
+
   let g = '<div class="corner"></div>';
   DAYS.forEach((d, i) => {
-    g += '<div class="dayhead' + (i === person.day ? "" : " hide-sm") + '"><div class="dow">' + t.days[i]
-      + '</div><div class="num">' + d[0] + '</div><div class="mon">' + (lang === "ar" ? d[2] : d[1]) + '</div></div>';
+    g += '<div class="dayhead' + (i === activeDay ? "" : " hide-sm") + '"><div class="dow">' + T.days[i]
+      + '</div><div class="num">' + d[0] + '</div><div class="mon">' + d[1] + '</div></div>';
   });
   g += '<div class="gutter">';
   for (let hh = START; hh < END; hh++) g += '<div>' + String(hh).padStart(2, "0") + ':00</div>';
   g += '</div>';
 
   DAYS.forEach((_, i) => {
-    g += '<div class="col' + (i === person.day ? "" : " hide-sm") + '">';
+    g += '<div class="col' + (i === activeDay ? "" : " hide-sm") + '">';
     for (let hh = START; hh < END; hh++) g += '<div class="hr"></div>';
     layoutDay(events.filter((e) => e[0] === i)).forEach((it) => {
       const e = it.e;
@@ -114,41 +117,49 @@ function buildGrid(events: Event[], person: Person, t: Strings, lang: Lang) {
       const st = 'top:calc(' + top + ' * var(--hour));height:calc(' + len + ' * var(--hour) - 3px);'
         + 'inset-inline-start:calc(' + (w * it.lane) + '% + 3px);width:calc(' + w + '% - 6px)';
       g += e[3] === "mine"
-        ? '<div class="ev mine" id="mychip" style="' + st + '" tabindex="0" role="button"><div class="t">' + e[1] + '</div><div class="n">' + esc(person[lang].name) + '</div></div>'
-        : '<div class="ev other" style="' + st + '"><div class="t">' + e[1] + '</div><div class="n">' + t.meeting + '</div></div>';
+        ? '<div class="ev mine" id="mychip" style="' + st + '" tabindex="0" role="button"><div class="t">' + e[1] + '</div><div class="n">' + esc(person.name) + '</div></div>'
+        : '<div class="ev other" style="' + st + '"><div class="t">' + e[1] + '</div><div class="n">' + T.meeting + '</div></div>';
     });
     g += '</div>';
   });
   return g;
 }
 
-function buildModal(person: Person, host: Host, t: Strings, lang: Lang, events: Event[]) {
-  const me = person[lang], h = host[lang];
-  const ev = events.find((e) => e[3] === "mine")!;
-  const d = DAYS[person.day];
+function buildModal(person: Person, host: HostInfo) {
   const av = person.photo
     ? '<img class="avatar" src="' + esc(person.photo) + '" alt="">'
-    : '<div class="avatar">' + esc(initials(me.name)) + '</div>';
+    : '<div class="avatar">' + esc(initials(person.name)) + '</div>';
   const rows = [
-    [t.labels.wa, host.whatsapp[0], host.whatsapp[1]],
-    [t.labels.em, EMAIL[0], EMAIL[1]],
-    [t.labels.li, host.linkedin[0], host.linkedin[1]],
-    [t.labels.co, COMPANY_LI[0], COMPANY_LI[1]],
+    [T.labels.wa, host.whatsapp[0], host.whatsapp[1]],
+    [T.labels.em, EMAIL[0], EMAIL[1]],
+    [T.labels.li, host.linkedin[0], host.linkedin[1]],
+    [T.labels.co, COMPANY_LI[0], COMPANY_LI[1]],
   ];
 
-  return '<button class="close" id="close" aria-label="' + t.close + '">&times;</button>'
-    + '<div class="who">' + av + '<div><div class="name" id="mname">' + esc(me.name) + '</div>'
-    + '<div class="org">' + esc(me.org) + '</div></div></div>'
-    + '<p class="note">' + esc(me.note) + '</p>'
-    + '<p class="when">' + t.days[person.day] + ' ' + d[0] + ' ' + (lang === "ar" ? d[2] : d[1]) + ' · ' + ev[1] + '</p>'
-    + '<div class="host">' + t.metWith + ' <a href="' + host.linkedin[1] + '" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">'
-    + esc(h.name) + '</a> · ' + esc(h.role) + '</div>'
-    + '<div class="book"><h2>' + t.pickup + '</h2>'
-    + '<a class="cta" href="' + host.calendly + '" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">' + t.book + '</a></div>'
-    + '<div class="more"><details><summary>' + t.discussed + '</summary><ul>'
-    + me.details.map((x) => '<li>' + esc(x) + '</li>').join("")
-    + '</ul></details></div>'
-    + '<div class="contact"><h2>' + t.reach + '</h2>'
+  // No confirmed slot yet — this is the normal state right after the WhatsApp
+  // message goes out, before the prospect books via Calendly.
+  const whenLine = person.slot
+    ? '<p class="when">' + T.days[person.slot.day] + ' ' + DAYS[person.slot.day][0] + ' ' + DAYS[person.slot.day][1]
+      + ' · ' + person.slot.start + '</p>'
+    : '<p class="when">' + T.notBooked + '</p>';
+
+  const discussedBlock = person.details.length
+    ? '<div class="more"><details><summary>' + T.discussed + '</summary><ul>'
+      + person.details.map((x) => '<li>' + esc(x) + '</li>').join("")
+      + '</ul></details></div>'
+    : '';
+
+  return '<button class="close" id="close" aria-label="' + T.close + '">&times;</button>'
+    + '<div class="who">' + av + '<div><div class="name" id="mname">' + esc(person.name) + '</div>'
+    + '<div class="org">' + esc(person.org) + '</div></div></div>'
+    + '<p class="note">' + esc(person.note) + '</p>'
+    + whenLine
+    + '<div class="host">' + T.metWith + ' <a href="' + host.linkedin[1] + '" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">'
+    + esc(host.name) + '</a> · ' + esc(host.role) + '</div>'
+    + '<div class="book"><h2>' + T.pickup + '</h2>'
+    + '<a class="cta" href="' + host.calendly + '" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">' + T.book + '</a></div>'
+    + discussedBlock
+    + '<div class="contact"><h2>' + T.reach + '</h2>'
     + rows.map((r) => '<a href="' + r[2] + '" rel="noreferrer" referrerpolicy="no-referrer"><span class="lbl">'
       + esc(r[0]) + '</span><span class="val">' + esc(r[1]) + '</span></a>').join("")
     + '</div>';
@@ -157,14 +168,10 @@ function buildModal(person: Person, host: Host, t: Strings, lang: Lang, events: 
 /* ================= PAGE ================= */
 export default async function Page({
   params,
-  searchParams,
 }: {
   params: Promise<{ host: string; token: string; name?: string[] }>;
-  searchParams: Promise<{ lang?: string }>;
 }) {
   const { token } = await params;
-  const { lang: rawLang } = await searchParams;
-  const lang: Lang = rawLang === "ar" ? "ar" : "en";
 
   const data = await getPageData(token);
   if (!data) notFound();
@@ -173,35 +180,27 @@ export default async function Page({
   const host = HOSTS[person.host];
   if (!host) notFound();
 
-  const t = T[lang];
-  const gridHtml = buildGrid(events, person, t, lang);
-  const modalHtml = buildModal(person, host, t, lang, events);
+  const gridHtml = buildGrid(events, person);
+  const modalHtml = buildModal(person, host);
 
   return (
     <>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
-      {/* Set dir/lang before paint on a direct load so RTL never flashes. */}
-      <script
-        dangerouslySetInnerHTML={{
-          __html: `document.documentElement.dir=${JSON.stringify(t.dir)};document.documentElement.lang=${JSON.stringify(lang)}`,
-        }}
-      />
 
       <div className="bar">
         <div className="brand">
           <img src={LOGO} alt="" />
-          <span id="co">{COMPANY[lang]}</span>
+          <span id="co">{COMPANY}</span>
         </div>
         <div className="right">
-          <div className="meta" id="barmeta" dangerouslySetInnerHTML={{ __html: t.where }} />
-          <LangToggle label={t.other} lang={lang} />
+          <div className="meta" id="barmeta" dangerouslySetInnerHTML={{ __html: T.where }} />
         </div>
       </div>
 
       <div className="cal">
         <div className="calhead">
-          <h1 id="caltitle">{t.calTitle}</h1>
-          <span id="count">{t.booked(events.length)}</span>
+          <h1 id="caltitle">{T.calTitle}</h1>
+          <span id="count">{T.booked(events.length)}</span>
         </div>
         <div className="grid" id="grid" dangerouslySetInnerHTML={{ __html: gridHtml }} />
       </div>
@@ -210,40 +209,12 @@ export default async function Page({
         <div className="modal" id="modal" dangerouslySetInnerHTML={{ __html: modalHtml }} />
       </div>
 
-      <button className="reopen" id="reopen" hidden>{t.notes}</button>
+      <button className="reopen" id="reopen" hidden>{T.notes}</button>
 
-      <ModalWiring lang={lang} dir={t.dir} />
+      <ModalWiring />
     </>
   );
 }
-
-/* ================= TYPES ================= */
-type Lang = "en" | "ar";
-type HostText = { name: string; role: string };
-type Host = {
-  en: HostText;
-  ar: HostText;
-  calendly: string;
-  whatsapp: [string, string];
-  linkedin: [string, string];
-};
-type Strings = {
-  dir: string;
-  other: string;
-  calTitle: string;
-  booked: (n: number) => string;
-  meeting: string;
-  pickup: string;
-  book: string;
-  discussed: string;
-  reach: string;
-  notes: string;
-  close: string;
-  metWith: string;
-  where: string;
-  days: string[];
-  labels: { wa: string; em: string; li: string; co: string };
-};
 
 /* ================= STYLES (ported verbatim from reference/tag-leap.html) ================= */
 const CSS = `

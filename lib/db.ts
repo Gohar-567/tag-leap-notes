@@ -3,23 +3,30 @@ import { google, sheets_v4 } from "googleapis";
 
 // Server-side only. The service-account key must never reach a client component.
 //
-// The sheet has one tab named "meetings" with a header row matching HEADER
-// below, columns A–R. Rows with a blank `token` are calendar-only blocks (the
-// anonymous "Meeting" chips); rows with a token have a notes page.
+// This reads the REAL "Sheet1" tab n8n's lead-capture flow already writes to —
+// not a schema we designed. Its columns:
 //
-// IMPORTANT — format the day/start_time/end_time columns as Plain text
-// (Format ▸ Number ▸ Plain text) before typing into them. Google Sheets
-// otherwise "helpfully" reinterprets "09:00" as a time value and can hand it
-// back as "9:00:00 AM", which silently breaks the calendar. RAW writes from
-// this file and db/seed.mjs already avoid that; manual edits in the Sheets UI
-// don't, unless the column is plain text.
-const SHEET_TAB = "meetings";
+//   lead_id | name | phone | email | company | meeting_summary | status | urgent
+//   | draft_message | booking_url | last_updated | booking_token | meeting_time
+//   | message_sent_at
+//
+// Consequences of reusing n8n's shape as-is (see CLAUDE.md for the full story):
+// - No Arabic fields exist here — the EN/AR toggle is dropped for this pipeline.
+// - No day/start/end columns — `meeting_time` is a single instant, populated
+//   later (after the Calendly link is sent) rather than at row-creation time.
+//   Its exact format is UNCONFIRMED since it's empty in every row seen so far;
+//   parseMeetingTime() assumes ISO 8601 with an offset, matching the format
+//   `last_updated`/`message_sent_at` already use. Verify against the first
+//   real value once Calendly starts filling it in.
+// - No host_slug column — host is parsed out of `booking_url`
+//   (".../leap/{host}/...") with a fallback to "gohar". Fragile if that URL
+//   shape ever changes upstream; ask for a dedicated column if this bites.
+// - No approval gate — every row with a booking_token is live immediately,
+//   matching how n8n already auto-sends the WhatsApp message.
+const SHEET_TAB = "Sheet1";
 const HEADER = [
-  "token", "host_slug", "name_slug",
-  "name_en", "name_ar", "org_en", "org_ar", "photo_url",
-  "note_en", "note_ar", "details_en", "details_ar",
-  "day", "start_time", "end_time",
-  "status", "viewed_at", "view_count",
+  "lead_id", "name", "phone", "email", "company", "meeting_summary", "status", "urgent",
+  "draft_message", "booking_url", "last_updated", "booking_token", "meeting_time", "message_sent_at",
 ] as const;
 const RANGE = `${SHEET_TAB}!A2:${String.fromCharCode(64 + HEADER.length)}`;
 
@@ -51,10 +58,8 @@ function sheetId(): string {
 
 type Row = Record<(typeof HEADER)[number], string>;
 
-// Every call re-reads the whole tab. At ~30-60 rows and this app's traffic
-// (a handful of opens over four days) that's a non-issue, and it keeps the
-// code honest instead of caching data that a hand-edit in the Sheet could
-// make stale.
+// Every call re-reads the whole tab. At the traffic this app sees, that's a
+// non-issue, and it keeps the app reading the same live truth n8n writes to.
 async function readRows(): Promise<Row[]> {
   const res = await client().spreadsheets.values.get({
     spreadsheetId: sheetId(),
@@ -68,91 +73,103 @@ async function readRows(): Promise<Row[]> {
       HEADER.forEach((key, i) => { row[key] = (cells[i] ?? "").toString(); });
       return row;
     })
-    .filter((r) => r.day !== "" && r.start_time !== "" && r.end_time !== "");
+    .filter((r) => r.lead_id !== "");
 }
 
-// Defends against Sheets rendering a plain-text-formatted "09:00" back with
-// trailing seconds ("09:00:00"). Does NOT handle 12-hour "9:00 AM" — that's
-// what the plain-text-column requirement above is for.
-const HHMM = (t: unknown) => {
-  const s = String(t ?? "").trim();
-  const m = s.match(/^(\d{1,2}):(\d{2})/);
-  return m ? `${m[1].padStart(2, "0")}:${m[2]}` : s.slice(0, 5);
+type Slot = { day: number; start: string; end: string };
+
+// LEAP Riyadh, 31 Aug – 3 Sep 2026, in the event's local timezone.
+const LEAP_DAY_INDEX: Record<string, number> = {
+  "2026-08-31": 0,
+  "2026-09-01": 1,
+  "2026-09-02": 2,
+  "2026-09-03": 3,
 };
+const RIYADH_TZ_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Riyadh",
+  year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", hour12: false,
+});
+const riyadhParts = (d: Date) =>
+  Object.fromEntries(RIYADH_TZ_FMT.formatToParts(d).map((p) => [p.type, p.value])) as Record<string, string>;
 
-const splitDetails = (v: string) =>
-  v.split("|").map((s) => s.trim()).filter(Boolean);
+// meeting_time isn't populated anywhere yet (empty in every row seen so far) —
+// see the file header comment. Assumes a 30-min slot, matching the Calendly
+// event type. Returns null for blank/unparsable/out-of-week values, which
+// page.tsx treats as "not booked yet" rather than erroring.
+function parseMeetingTime(raw: string): Slot | null {
+  if (!raw) return null;
+  const start = new Date(raw);
+  if (Number.isNaN(start.getTime())) return null;
+  const end = new Date(start.getTime() + 30 * 60_000);
 
-export type Localised = {
+  const sp = riyadhParts(start);
+  const ep = riyadhParts(end);
+  const day = LEAP_DAY_INDEX[`${sp.year}-${sp.month}-${sp.day}`];
+  if (day === undefined) return null;
+
+  return { day, start: `${sp.hour}:${sp.minute}`, end: `${ep.hour}:${ep.minute}` };
+}
+
+function parseHost(bookingUrl: string): string {
+  const slug = bookingUrl?.match(/\/leap\/([a-z]+)\//i)?.[1]?.toLowerCase();
+  return slug === "faizan" ? "faizan" : "gohar";
+}
+
+export type Person = {
+  slot: Slot | null; // null = no confirmed meeting time yet
+  host: string;
+  photo: string;
   name: string;
   org: string;
   note: string;
-  details: string[];
+  details: string[]; // always [] from this pipeline today — kept in case bullets come back
 };
 
 // `marker` is "mine" on the recipient's own slot and undefined on every other
 // block, which the calendar renders as an anonymous grey "Meeting".
 export type Event = [day: number, start: string, end: string, marker?: "mine"];
 
-export type Person = {
-  day: number;
-  host: string;
-  photo: string;
-  en: Localised;
-  ar: Localised;
-};
-
 export type PageData = {
   person: Person;
   events: Event[];
 };
 
-// Look records up by `token` only — never by host or name. Returns null for an
-// unknown token; Pass 3 layers expiry / approval / canonical-redirect on top.
+// Look records up by token only — never by host or name. Returns null for an
+// unknown token; Pass 3 layers expiry / canonical-redirect on top.
 export async function getPageData(token: string): Promise<PageData | null> {
   if (!token) return null;
 
   const rows = await readRows();
-  const rec = rows.find((r) => r.token === token);
+  const rec = rows.find((r) => r.booking_token === token);
   if (!rec) return null;
 
-  // Every real booking on the calendar. Only the recipient's own row is named.
+  // Only rows with a confirmed slot show up on the shared calendar at all —
+  // an unbooked lead contributes nothing to render, named or anonymous.
   const events: Event[] = rows
-    .map((r): Event => [
-      Number(r.day),
-      HHMM(r.start_time),
-      HHMM(r.end_time),
-      r.token && r.token === token ? "mine" : undefined,
-    ])
-    .sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]));
+    .map((r) => ({ token: r.booking_token, slot: parseMeetingTime(r.meeting_time) }))
+    .filter((r): r is { token: string; slot: Slot } => r.slot !== null)
+    .map(({ token: tok, slot }) => [slot.day, slot.start, slot.end, tok === token ? "mine" : undefined]);
 
   const person: Person = {
-    day: Number(rec.day),
-    host: rec.host_slug,
-    photo: rec.photo_url || "",
-    en: {
-      name: rec.name_en,
-      org: rec.org_en,
-      note: rec.note_en,
-      details: splitDetails(rec.details_en),
-    },
-    ar: {
-      name: rec.name_ar,
-      org: rec.org_ar,
-      note: rec.note_ar,
-      details: splitDetails(rec.details_ar),
-    },
+    slot: parseMeetingTime(rec.meeting_time),
+    host: parseHost(rec.booking_url),
+    photo: "",
+    name: rec.name,
+    org: rec.company,
+    note: rec.meeting_summary,
+    details: [],
   };
 
   return { person, events };
 }
 
-// Minimal lookup for the OG card route — never leaks whether a token exists
-// beyond an empty name; the caller decides what an unapproved/unknown token gets.
-export async function getOgData(token: string): Promise<{ name: string; status: string } | null> {
+// Minimal lookup for the OG card route. No approval gate here — any row with
+// a token is live, matching n8n's existing auto-send behaviour.
+export async function getOgData(token: string): Promise<{ name: string } | null> {
   if (!token) return null;
   const rows = await readRows();
-  const rec = rows.find((r) => r.token === token);
+  const rec = rows.find((r) => r.booking_token === token);
   if (!rec) return null;
-  return { name: rec.name_en, status: rec.status };
+  return { name: rec.name };
 }

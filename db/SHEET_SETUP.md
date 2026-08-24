@@ -1,93 +1,67 @@
 # Google Sheets setup
 
-Replaces Supabase as the datastore. One sheet, one tab, read server-side only
-via a Google service account — same security posture the service-role key had:
-the credentials never reach a client component or a commit.
+The datastore is a Google Sheet that already exists — it's the lead-capture
+sheet n8n writes to, not one built for this app. `lib/db.ts` reads it
+read-only; nothing in this app writes to it (n8n owns writes).
 
-## 1. Enable the API and create a service account
+Sheet: `1wewEyy42ctmEYDRF37QkkfEHWu9JKkXzp7DK0O0fHlY`, tab **`Sheet1`**.
 
-1. In Google Cloud Console, create or pick a project, then enable the
-   **Google Sheets API**.
-2. Create a **Service Account**, then an **Editor**-scoped key for it, type
-   JSON. Download it — you need two fields out of it: `client_email` and
-   `private_key`.
-
-## 2. Create the sheet
-
-1. New Google Sheet. Rename the first tab to exactly **`meetings`**.
-2. Share the sheet with the service account's `client_email` as **Editor**.
-   Without this, both the app and the seed script get a permissions error.
-3. Copy the sheet ID out of its URL:
-   `https://docs.google.com/spreadsheets/d/`**`THIS_PART`**`/edit`
-
-## 3. Header row
-
-Row 1, columns A–R, exactly:
+## Real columns (as n8n already writes them)
 
 ```
-token | host_slug | name_slug | name_en | name_ar | org_en | org_ar | photo_url | note_en | note_ar | details_en | details_ar | day | start_time | end_time | status | viewed_at | view_count
+lead_id | name | phone | email | company | meeting_summary | status | urgent
+| draft_message | booking_url | last_updated | booking_token | meeting_time
+| message_sent_at
 ```
 
-`db/seed.mjs` writes this row for you on every run, so you don't have to type
-it by hand — just run the seed script once against an empty tab.
+What the app actually reads out of these, and why:
 
-Notes on a few columns:
-- `details_en` / `details_ar` — the four bullets joined with `|` in one cell
-  (there's no array type in Sheets), e.g. `First bullet|Second bullet|Third bullet|Fourth bullet`.
-- `day` — `0`–`3` (Mon 31 Aug = `0`).
-- `token` — blank for calendar-only rows (the anonymous grey blocks). Only
-  rows with a token get a notes page.
-- `status` — `draft` / `approved` / `archived`, same lifecycle as before.
+| Column | Used as | Notes |
+|---|---|---|
+| `booking_token` | the URL token | **Not** the same alphabet BUILD.md's Pass 3 spec describes — n8n's tokens are lowercase+digits, and that's fine; we just read whatever's there. |
+| `name` | person's name | Single field — there's no `name_en`/`name_ar` split. |
+| `company` | org line | Same idea, single field. |
+| `meeting_summary` | the big note | One paragraph, not four bullets. The "What we discussed" expandable section only renders if `details` is non-empty, which it never is from this pipeline today — so it just doesn't show. |
+| `booking_url` | where `host_slug` comes from | Parsed out of the URL (`/leap/{host}/...`) with a regex, falling back to `gohar`. There's no dedicated host column. **Fragile** — if the URL shape ever changes upstream, this silently defaults to the wrong host. Ask for a real `host_slug` column if that ever bites. |
+| `meeting_time` | the calendar slot | **Empty on every row as of this writing.** Gets filled in later, after the Calendly link is sent and the lead actually books. Assumed to be an ISO 8601 datetime (matching `last_updated`'s format) once populated — **unconfirmed**, verify against the first real value. A blank/unparsable value means "not booked yet," not an error — the page shows the note and CTA without a calendar highlight or "when" line. |
+| everything else (`status`, `urgent`, `draft_message`, `phone`, `email`, `last_updated`, `message_sent_at`) | — | Not read by this app. `status` here is n8n's sales-funnel stage (`new`/`ghosted`/...), unrelated to whether a page is public — every row with a `booking_token` is live immediately, no approval gate. |
 
-## 4. ⚠️ Format `day`, `start_time`, `end_time` as Plain text
+## What this app deliberately doesn't do
 
-**Before typing anything into these three columns**, select them and set
-Format ▸ Number ▸ **Plain text**.
+- **No Arabic.** There's no Arabic data anywhere in this pipeline, so the
+  EN/AR toggle is dropped for now (see `CLAUDE.md`). `LangToggle.tsx` is
+  still in the repo, unused, so restoring it later is a smaller job.
+- **No seeding.** There used to be a `db/seed.mjs` that inserted sample rows
+  — deleted, because running it against this sheet would write fake demo
+  leads into real CRM data. This is n8n's sheet; nothing here should write
+  to it.
+- **No writes at all.** `lib/db.ts` requests the
+  `spreadsheets.readonly` OAuth scope specifically so a bug here can't
+  corrupt n8n's data even in principle.
 
-Google Sheets otherwise auto-detects `09:00` as a time value and can hand it
-back through the API as `9:00:00 AM` depending on locale — which silently
-breaks the calendar grid (it expects a literal `"09:00"` string). The app and
-`db/seed.mjs` both write with `valueInputOption: RAW`, which sidesteps this on
-writes from code — but a **hand-edit typed directly into the Sheets UI** will
-still get reinterpreted unless the column is already Plain text.
-
-If you forget and a time looks wrong after editing by hand, that's almost
-always this — reformat the column and retype the value.
-
-## 5. Environment
+## Environment
 
 ```
-GOOGLE_SHEET_ID=
+GOOGLE_SHEET_ID=1wewEyy42ctmEYDRF37QkkfEHWu9JKkXzp7DK0O0fHlY
 GOOGLE_SERVICE_ACCOUNT_EMAIL=
 GOOGLE_PRIVATE_KEY=
 ```
 
+To get a service account: Google Cloud Console → enable the **Google Sheets
+API** → create a **Service Account** → create a JSON key for it → pull
+`client_email` and `private_key` out of it.
+
+Then **share this specific sheet** with that `client_email` (Viewer is
+enough, since the app only ever reads) — someone with edit access on
+`1wewEyy42ctmEYDRF37QkkfEHWu9JKkXzp7DK0O0fHlY` needs to do this from the
+Sheets UI; I can't grant that access myself.
+
 `GOOGLE_PRIVATE_KEY` is multi-line; `.env.local` can't hold a real newline in
-a single value, so paste it with literal `\n` escapes kept intact, e.g.:
+a single value, so paste it with literal `\n` escapes kept intact:
 
 ```
 GOOGLE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nMIIEvQ...\n-----END PRIVATE KEY-----\n"
 ```
 
-`lib/db.ts` and `db/seed.mjs` both unescape `\n` back into real newlines
-before handing the key to Google's auth library.
-
-## 6. Seed it
-
-```bash
-npm run seed
-```
-
-Refuses to run if the tab already has rows — pass `--force` to clear and
-reseed. Prints the three sample notes-page links on success.
-
----
-
-## No admin UI needed for now
-
-Because this is a live spreadsheet, Gohar and Faizan can edit rows directly —
-add a meeting, fill in notes, flip `status` to `approved` — without Pass 4's
-password-gated form existing yet. That's the whole point of this trade: less
-code, at the cost of the guardrails a real admin form would have (no
-duplicate-token check, no atomic view-count increment). Fine for two people
-editing carefully over four days.
+`lib/db.ts` unescapes `\n` back into real newlines before handing the key to
+Google's auth library.
